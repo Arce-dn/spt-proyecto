@@ -1,0 +1,43 @@
+# Integración continua: compila y prueba en cada cambio a la rama principal.
+name: CI
+on:
+  push:
+    branches: [main]
+  pull_request:
+
+jobs:
+  backend:
+    runs-on: ubuntu-latest
+    defaults: { run: { working-directory: backend } }
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-node@v4
+        with: { node-version: 22 }
+      - run: npm install
+      - run: npm run build
+      - run: npm test
+
+  frontend:
+    runs-on: ubuntu-latest
+    defaults: { run: { working-directory: frontend } }
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-node@v4
+        with: { node-version: 22 }
+      - run: npm install
+      - run: npm run build
+
+  integracion:
+    needs: [backend, frontend]
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+      - run: docker compose up -d --build
+      - run: |
+          for i in $(seq 1 60); do curl -sf http://localhost:8080/api/salud && break; sleep 2; done
+      - uses: actions/setup-node@v4
+        with: { node-version: 22 }
+      - working-directory: pruebas
+        run: npm install && npm run todas
+      - if: always()
+        run: docker compose logs --tail=100

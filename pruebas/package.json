@@ -1,0 +1,16 @@
+{
+  "name": "spt-pruebas",
+  "version": "1.0.0",
+  "description": "Pruebas de verificación de los requisitos arquitectónicamente significativos (ASR)",
+  "private": true,
+  "type": "module",
+  "scripts": {
+    "concurrencia": "node concurrencia.mjs",
+    "latencia": "node latencia.mjs",
+    "seguridad": "node seguridad.mjs",
+    "todas": "node seguridad.mjs && node concurrencia.mjs && node latencia.mjs"
+  },
+  "dependencies": {
+    "socket.io-client": "^4.8.1"
+  }
+}

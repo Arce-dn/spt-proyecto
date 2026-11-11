@@ -1,0 +1,63 @@
+# SPT - Prototipo arquitectónico (Hito 1 / LCA)
+# Levantar todo:   docker compose up --build
+# Abrir:           http://localhost:8080
+name: spt
+
+services:
+  db:
+    image: postgres:16-alpine
+    environment:
+      POSTGRES_USER: spt
+      POSTGRES_PASSWORD: spt
+      POSTGRES_DB: spt
+      TZ: UTC
+    volumes:
+      - datos-pg:/var/lib/postgresql/data
+    ports:
+      - "5432:5432"
+    healthcheck:
+      test: ["CMD-SHELL", "pg_isready -U spt"]
+      interval: 3s
+      retries: 20
+
+  redis:
+    image: redis:7-alpine
+    healthcheck:
+      test: ["CMD", "redis-cli", "ping"]
+      interval: 3s
+      retries: 20
+
+  # Dos réplicas sin estado de la aplicación (monolito modular NestJS).
+  app-1:
+    build: ./backend
+    environment:
+      DATABASE_URL: postgres://spt:spt@db:5432/spt
+      REDIS_URL: redis://redis:6379
+      JWT_SECRET: ${JWT_SECRET:-cambie-este-secreto-en-produccion}
+      INSTANCIA: app-1
+    depends_on:
+      db: { condition: service_healthy }
+      redis: { condition: service_healthy }
+
+  app-2:
+    build: ./backend
+    environment:
+      DATABASE_URL: postgres://spt:spt@db:5432/spt
+      REDIS_URL: redis://redis:6379
+      JWT_SECRET: ${JWT_SECRET:-cambie-este-secreto-en-produccion}
+      INSTANCIA: app-2
+    depends_on:
+      db: { condition: service_healthy }
+      redis: { condition: service_healthy }
+
+  # Nginx: sirve la SPA React y reparte /api y /socket.io entre app-1 y app-2.
+  web:
+    build: ./frontend
+    ports:
+      - "8080:80"
+    depends_on:
+      - app-1
+      - app-2
+
+volumes:
+  datos-pg:
