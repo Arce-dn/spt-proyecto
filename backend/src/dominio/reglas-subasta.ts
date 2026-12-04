@@ -1,106 +1,113 @@
 /**
- * Capa de DOMINIO (vista funcional, componente "Dominio").
- * Reglas e invariantes de la subasta. No depende de ninguna otra capa
- * (ni de NestJS, ni de la base de datos): se puede probar de forma aislada.
+ * Capa de dominio de SPT.
+ * Contiene las reglas invariantes del negocio sin dependencias de infraestructura
+ * (no conoce NestJS, TypeORM ni Socket.IO).
  */
 
-export type EstadoSubasta = 'PROGRAMADA' | 'ACTIVA' | 'ADJUDICADA' | 'DESIERTA' | 'CANCELADA';
+export enum EstadoSubasta {
+  PROGRAMADA = 'PROGRAMADA',
+  ACTIVA = 'ACTIVA',
+  CERRADA = 'CERRADA',
+  ADJUDICADA = 'ADJUDICADA',
+  DESIERTA = 'DESIERTA',
+  CANCELADA = 'CANCELADA',
+}
 
-export type MotivoRechazo =
-  | 'SUBASTA_NO_ACTIVA'
-  | 'SUBASTA_VENCIDA'
-  | 'PUJA_PROPIA'
-  | 'YA_VA_GANANDO'
-  | 'MONTO_INVALIDO'
-  | 'MONTO_INSUFICIENTE';
+export enum Rol {
+  POSTOR = 'POSTOR',
+  VENDEDOR = 'VENDEDOR',
+  ADMIN = 'ADMIN',
+}
 
-export interface SubastaParaPuja {
+export enum MotivoRechazo {
+  SUBASTA_NO_ACTIVA = 'SUBASTA_NO_ACTIVA',
+  SUBASTA_VENCIDA = 'SUBASTA_VENCIDA',
+  VENDEDOR_NO_PUEDE_PUJAR = 'VENDEDOR_NO_PUEDE_PUJAR',
+  MONTO_INSUFICIENTE = 'MONTO_INSUFICIENTE',
+  YA_ES_MEJOR_POSTOR = 'YA_ES_MEJOR_POSTOR',
+  ROL_NO_PERMITIDO = 'ROL_NO_PERMITIDO',
+}
+
+export const DESCRIPCION_RECHAZO: Record<MotivoRechazo, string> = {
+  [MotivoRechazo.SUBASTA_NO_ACTIVA]: 'La subasta no está activa.',
+  [MotivoRechazo.SUBASTA_VENCIDA]: 'El plazo de la subasta ya venció.',
+  [MotivoRechazo.VENDEDOR_NO_PUEDE_PUJAR]: 'El vendedor no puede pujar en su propia subasta.',
+  [MotivoRechazo.MONTO_INSUFICIENTE]: 'El monto es menor que la puja mínima permitida.',
+  [MotivoRechazo.YA_ES_MEJOR_POSTOR]: 'Usted ya tiene la puja más alta.',
+  [MotivoRechazo.ROL_NO_PERMITIDO]: 'Su rol no le permite pujar.',
+};
+
+/** Transiciones válidas de la máquina de estados de la subasta. */
+const TRANSICIONES: Record<EstadoSubasta, EstadoSubasta[]> = {
+  [EstadoSubasta.PROGRAMADA]: [EstadoSubasta.ACTIVA, EstadoSubasta.CANCELADA],
+  [EstadoSubasta.ACTIVA]: [EstadoSubasta.CERRADA, EstadoSubasta.CANCELADA],
+  [EstadoSubasta.CERRADA]: [EstadoSubasta.ADJUDICADA, EstadoSubasta.DESIERTA],
+  [EstadoSubasta.ADJUDICADA]: [],
+  [EstadoSubasta.DESIERTA]: [],
+  [EstadoSubasta.CANCELADA]: [],
+};
+
+export function puedeTransitar(desde: EstadoSubasta, hacia: EstadoSubasta): boolean {
+  return TRANSICIONES[desde].includes(hacia);
+}
+
+export function validarTransicion(desde: EstadoSubasta, hacia: EstadoSubasta): void {
+  if (!puedeTransitar(desde, hacia)) {
+    throw new Error(`Transición de estado inválida: ${desde} → ${hacia}`);
+  }
+}
+
+/** Redondeo a centavos para evitar errores de coma flotante. */
+export function aCentavos(valor: number): number {
+  return Math.round(valor * 100);
+}
+
+export interface EstadoParaPuja {
   estado: EstadoSubasta;
   vendedorId: number;
+  precioBase: number;
   precioActual: number;
   incrementoMinimo: number;
-  ganadorId: number | null;
+  ganadorProvisionalId: number | null;
   fechaFin: Date;
 }
 
-export type ResultadoValidacion =
-  | { ok: true }
-  | { ok: false; motivo: MotivoRechazo; mensaje: string };
-
-/** Máquina de estados de la subasta (patrón State simplificado). */
-const TRANSICIONES: Record<EstadoSubasta, EstadoSubasta[]> = {
-  PROGRAMADA: ['ACTIVA', 'CANCELADA'],
-  ACTIVA: ['ADJUDICADA', 'DESIERTA', 'CANCELADA'],
-  ADJUDICADA: [],
-  DESIERTA: [],
-  CANCELADA: [],
-};
-
-export function puedeTransitar(de: EstadoSubasta, a: EstadoSubasta): boolean {
-  return TRANSICIONES[de].includes(a);
-}
-
-/** Estado final al vencer el plazo: con ganador se adjudica; sin pujas queda desierta. */
-export function estadoDeCierre(ganadorId: number | null): EstadoSubasta {
-  return ganadorId == null ? 'DESIERTA' : 'ADJUDICADA';
-}
-
-/** Solo se cancela si aún no hay pujas aceptadas. */
-export function puedeCancelar(s: Pick<SubastaParaPuja, 'estado' | 'ganadorId'>): boolean {
-  return s.ganadorId == null && puedeTransitar(s.estado, 'CANCELADA');
-}
-
-/** Límite de la columna NUMERIC(12,2). */
-export const MONTO_MAXIMO = 9_999_999_999.99;
-
-/** Los montos se comparan en centavos (enteros) para evitar errores de coma flotante. */
-export const aCentavos = (v: number | string): number => Math.round(Number(v) * 100);
-
-/**
- * Monto mínimo aceptable para la siguiente puja:
- * - sin pujas previas: el precio base (precio actual inicial);
- * - con pujas: precio actual + incremento mínimo.
- */
-export function montoMinimo(s: Pick<SubastaParaPuja, 'precioActual' | 'incrementoMinimo' | 'ganadorId'>): number {
-  if (s.ganadorId == null) return aCentavos(s.precioActual) / 100;
+/** Monto mínimo que debe ofrecer la siguiente puja. */
+export function pujaMinima(s: Pick<EstadoParaPuja, 'precioBase' | 'precioActual' | 'incrementoMinimo' | 'ganadorProvisionalId'>): number {
+  if (s.ganadorProvisionalId === null) return s.precioBase;
   return (aCentavos(s.precioActual) + aCentavos(s.incrementoMinimo)) / 100;
 }
 
 /**
- * Invariante principal (Documento de arquitectura, VP3):
- * una puja se acepta solo si la subasta está ACTIVA y no vencida,
- * el postor no es el vendedor ni ya es el ganador provisional,
- * y el monto >= monto mínimo.
+ * Evalúa si una puja es aceptable. Devuelve null si es válida o el motivo de rechazo.
+ * Invariantes: subasta ACTIVA y vigente, el postor no es el vendedor,
+ * monto >= precio actual + incremento mínimo (o >= precio base si no hay pujas).
  */
-export function validarPuja(
-  s: SubastaParaPuja,
+export function evaluarPuja(
+  s: EstadoParaPuja,
   postorId: number,
+  rolPostor: Rol,
   monto: number,
-  ahora: Date = new Date(),
-): ResultadoValidacion {
-  if (s.estado !== 'ACTIVA') {
-    return { ok: false, motivo: 'SUBASTA_NO_ACTIVA', mensaje: 'La subasta no está activa.' };
+  ahora: Date,
+): MotivoRechazo | null {
+  if (rolPostor === Rol.ADMIN) return MotivoRechazo.ROL_NO_PERMITIDO;
+  if (s.estado !== EstadoSubasta.ACTIVA) return MotivoRechazo.SUBASTA_NO_ACTIVA;
+  if (ahora.getTime() >= s.fechaFin.getTime()) return MotivoRechazo.SUBASTA_VENCIDA;
+  if (s.vendedorId === postorId) return MotivoRechazo.VENDEDOR_NO_PUEDE_PUJAR;
+  if (s.ganadorProvisionalId === postorId) return MotivoRechazo.YA_ES_MEJOR_POSTOR;
+  if (aCentavos(monto) < aCentavos(pujaMinima(s))) return MotivoRechazo.MONTO_INSUFICIENTE;
+  return null;
+}
+
+/**
+ * Regla anti-francotirador (tomada del benchmarking): si una puja aceptada llega
+ * dentro de la ventana final, el cierre se extiende para dar oportunidad de respuesta.
+ */
+export function calcularNuevaFechaFin(fechaFin: Date, ahora: Date, ventanaSeg: number, extensionSeg: number): Date {
+  if (ventanaSeg <= 0 || extensionSeg <= 0) return fechaFin;
+  const restanteMs = fechaFin.getTime() - ahora.getTime();
+  if (restanteMs <= ventanaSeg * 1000) {
+    return new Date(ahora.getTime() + extensionSeg * 1000);
   }
-  if (ahora.getTime() >= s.fechaFin.getTime()) {
-    return { ok: false, motivo: 'SUBASTA_VENCIDA', mensaje: 'El plazo de la subasta ya venció.' };
-  }
-  if (postorId === s.vendedorId) {
-    return { ok: false, motivo: 'PUJA_PROPIA', mensaje: 'El vendedor no puede pujar en su propia subasta.' };
-  }
-  const tieneMasDeDosDecimales = Math.abs(monto * 100 - Math.round(monto * 100)) > 1e-6;
-  if (!Number.isFinite(monto) || monto <= 0 || monto > MONTO_MAXIMO || tieneMasDeDosDecimales) {
-    return { ok: false, motivo: 'MONTO_INVALIDO', mensaje: 'El monto no es válido.' };
-  }
-  if (s.ganadorId === postorId) {
-    return { ok: false, motivo: 'YA_VA_GANANDO', mensaje: 'Usted ya tiene la puja más alta.' };
-  }
-  const minimo = montoMinimo(s);
-  if (aCentavos(monto) < aCentavos(minimo)) {
-    return {
-      ok: false,
-      motivo: 'MONTO_INSUFICIENTE',
-      mensaje: `El monto debe ser al menos $${minimo.toFixed(2)}.`,
-    };
-  }
-  return { ok: true };
+  return fechaFin;
 }

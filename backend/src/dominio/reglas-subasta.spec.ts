@@ -1,82 +1,62 @@
-/**
- * Pruebas unitarias del dominio (sin dependencias externas).
- * Ejecutar: npm test   (usa el ejecutor nativo node:test)
- */
-import { test } from 'node:test';
-import assert from 'node:assert/strict';
 import {
-  SubastaParaPuja,
-  validarPuja,
-  montoMinimo,
-  estadoDeCierre,
-  puedeTransitar,
-  puedeCancelar,
+  EstadoSubasta, MotivoRechazo, Rol, calcularNuevaFechaFin, evaluarPuja, puedeTransitar, pujaMinima,
 } from './reglas-subasta';
 
-const ahora = new Date('2026-10-30T15:00:00Z');
-const base = (cambios: Partial<SubastaParaPuja> = {}): SubastaParaPuja => ({
-  estado: 'ACTIVA',
+const ahora = new Date('2026-12-04T10:00:00Z');
+const base = {
+  estado: EstadoSubasta.ACTIVA,
   vendedorId: 1,
+  precioBase: 100,
   precioActual: 100,
-  incrementoMinimo: 10,
-  ganadorId: null,
-  fechaFin: new Date('2026-10-30T16:00:00Z'),
-  ...cambios,
-});
+  incrementoMinimo: 5,
+  ganadorProvisionalId: null as number | null,
+  fechaFin: new Date('2026-12-04T11:00:00Z'),
+};
 
-test('primera puja: se acepta si monto >= precio base', () => {
-  assert.deepEqual(validarPuja(base(), 2, 100, ahora), { ok: true });
-});
+describe('Reglas de la subasta', () => {
+  it('sin pujas, la mínima es el precio base', () => {
+    expect(pujaMinima(base)).toBe(100);
+  });
 
-test('primera puja por debajo del precio base se rechaza', () => {
-  const r = validarPuja(base(), 2, 99.99, ahora);
-  assert.equal(r.ok, false);
-  assert.equal((r as any).motivo, 'MONTO_INSUFICIENTE');
-});
+  it('con pujas, la mínima es precio actual + incremento', () => {
+    expect(pujaMinima({ ...base, precioActual: 120.1, ganadorProvisionalId: 2 })).toBe(125.1);
+  });
 
-test('con pujas previas exige precio actual + incremento', () => {
-  const s = base({ ganadorId: 3, precioActual: 150 });
-  assert.equal(montoMinimo(s), 160);
-  assert.equal((validarPuja(s, 2, 159.99, ahora) as any).motivo, 'MONTO_INSUFICIENTE');
-  assert.deepEqual(validarPuja(s, 2, 160, ahora), { ok: true });
-});
+  it('acepta una puja válida', () => {
+    expect(evaluarPuja(base, 2, Rol.POSTOR, 100, ahora)).toBeNull();
+  });
 
-test('decimales: 0.1 + 0.2 no provoca rechazos falsos', () => {
-  const s = base({ ganadorId: 3, precioActual: 0.1, incrementoMinimo: 0.2 });
-  assert.deepEqual(validarPuja(s, 2, 0.3, ahora), { ok: true });
-});
+  it('rechaza la puja del vendedor en su propia subasta', () => {
+    expect(evaluarPuja(base, 1, Rol.VENDEDOR, 200, ahora)).toBe(MotivoRechazo.VENDEDOR_NO_PUEDE_PUJAR);
+  });
 
-test('el vendedor no puede pujar en su propia subasta (ASR-4)', () => {
-  assert.equal((validarPuja(base(), 1, 500, ahora) as any).motivo, 'PUJA_PROPIA');
-});
+  it('rechaza montos insuficientes', () => {
+    const s = { ...base, precioActual: 150, ganadorProvisionalId: 3 };
+    expect(evaluarPuja(s, 2, Rol.POSTOR, 154.99, ahora)).toBe(MotivoRechazo.MONTO_INSUFICIENTE);
+    expect(evaluarPuja(s, 2, Rol.POSTOR, 155, ahora)).toBeNull();
+  });
 
-test('el ganador provisional no puede superarse a sí mismo', () => {
-  assert.equal((validarPuja(base({ ganadorId: 2 }), 2, 500, ahora) as any).motivo, 'YA_VA_GANANDO');
-});
+  it('rechaza pujas en subastas no activas o vencidas', () => {
+    expect(evaluarPuja({ ...base, estado: EstadoSubasta.PROGRAMADA }, 2, Rol.POSTOR, 100, ahora)).toBe(MotivoRechazo.SUBASTA_NO_ACTIVA);
+    expect(evaluarPuja({ ...base, fechaFin: ahora }, 2, Rol.POSTOR, 100, ahora)).toBe(MotivoRechazo.SUBASTA_VENCIDA);
+  });
 
-test('subasta no activa o vencida rechaza pujas', () => {
-  assert.equal((validarPuja(base({ estado: 'ADJUDICADA' }), 2, 500, ahora) as any).motivo, 'SUBASTA_NO_ACTIVA');
-  const vencida = base({ fechaFin: new Date('2026-10-30T15:00:00Z') });
-  assert.equal((validarPuja(vencida, 2, 500, ahora) as any).motivo, 'SUBASTA_VENCIDA');
-});
+  it('rechaza que el mejor postor se supere a sí mismo y que el administrador puje', () => {
+    expect(evaluarPuja({ ...base, ganadorProvisionalId: 2 }, 2, Rol.POSTOR, 500, ahora)).toBe(MotivoRechazo.YA_ES_MEJOR_POSTOR);
+    expect(evaluarPuja(base, 9, Rol.ADMIN, 500, ahora)).toBe(MotivoRechazo.ROL_NO_PERMITIDO);
+  });
 
-test('montos inválidos', () => {
-  for (const m of [0, -5, NaN, Infinity, 100.001]) {
-    assert.equal((validarPuja(base(), 2, m, ahora) as any).motivo, 'MONTO_INVALIDO', `monto ${m}`);
-  }
-});
+  it('respeta la máquina de estados', () => {
+    expect(puedeTransitar(EstadoSubasta.ACTIVA, EstadoSubasta.CERRADA)).toBe(true);
+    expect(puedeTransitar(EstadoSubasta.CERRADA, EstadoSubasta.ADJUDICADA)).toBe(true);
+    expect(puedeTransitar(EstadoSubasta.ADJUDICADA, EstadoSubasta.ACTIVA)).toBe(false);
+    expect(puedeTransitar(EstadoSubasta.ACTIVA, EstadoSubasta.ADJUDICADA)).toBe(false);
+  });
 
-test('máquina de estados: cierre y transiciones válidas (ASR-5)', () => {
-  assert.equal(estadoDeCierre(null), 'DESIERTA');
-  assert.equal(estadoDeCierre(7), 'ADJUDICADA');
-  assert.ok(puedeTransitar('PROGRAMADA', 'ACTIVA'));
-  assert.ok(puedeTransitar('ACTIVA', 'ADJUDICADA'));
-  assert.ok(!puedeTransitar('ADJUDICADA', 'ACTIVA'), 'no se puede reabrir');
-  assert.ok(!puedeTransitar('ADJUDICADA', 'ADJUDICADA'), 'no se adjudica dos veces');
-});
-
-test('solo se cancela una subasta sin pujas', () => {
-  assert.ok(puedeCancelar({ estado: 'ACTIVA', ganadorId: null }));
-  assert.ok(!puedeCancelar({ estado: 'ACTIVA', ganadorId: 4 }));
-  assert.ok(!puedeCancelar({ estado: 'DESIERTA', ganadorId: null }));
+  it('extiende el cierre si la puja llega en la ventana final', () => {
+    const fin = new Date(ahora.getTime() + 10_000);
+    expect(calcularNuevaFechaFin(fin, ahora, 30, 30).getTime()).toBe(ahora.getTime() + 30_000);
+    const lejano = new Date(ahora.getTime() + 600_000);
+    expect(calcularNuevaFechaFin(lejano, ahora, 30, 30)).toBe(lejano);
+  });
 });

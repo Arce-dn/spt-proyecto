@@ -1,0 +1,82 @@
+Resultados de verificación de requisitos arquitectónicamente significativos (ASR) - SPT v2.0
+Fecha de ejecución: 03/12/2026 21:03 (hora de El Salvador)
+Entorno: 2 instancias de la API (app-1 :3001, app-2 :3002) + PostgreSQL 16 + Redis 7 + balanceador con conmutación (:8080)
+==========================================================================================
+
+ASR-4 · Prueba de seguridad
+
+  ✔ Puja sin token → 401 (obtenido 401)
+  ✔ Puja con token inválido → 401 (obtenido 401)
+  ✔ Postor intenta publicar una subasta → 403 (obtenido 403)
+  ✔ Administrador intenta pujar → 403 (obtenido 403)
+  ✔ Vendedor puja en su propia subasta → 422 VENDEDOR_NO_PUEDE_PUJAR (obtenido 422 VENDEDOR_NO_PUEDE_PUJAR)
+  ✔ Entrada inválida (monto no numérico) → 400 (obtenido 400)
+  ✔ Postor intenta cancelar subasta ajena → 403 (obtenido 403)
+  ✔ WebSocket: puja anónima rechazada (NO_AUTENTICADO)
+  ✔ WebSocket: handshake con token inválido es desconectado
+  ✔ Ninguna de las pujas no autorizadas modificó la subasta
+
+ASR-4 Seguridad: APROBADA
+
+ASR-2 · Prueba de concurrencia (20 postores, instancias: http://localhost:3001 | http://localhost:3002)
+
+  ✔ Escenario A: 20 pujas simultáneas de $100 → 1 aceptada (obtenido 1)
+  ✔ Escenario A: 19 rechazadas con motivo MONTO_INSUFICIENTE (obtenido 19)
+  ✔ Escenario B: toda puja recibió respuesta (aceptada o rechazada con motivo)
+  ✔ Escenario B: total de pujas en la subasta = pujas aceptadas (6 = 6)
+  ✔ Escenario B: ninguna puja aceptada se perdió (6 en historial)
+  ✔ Escenario B: sin pujas duplicadas
+  ✔ Escenario B: el historial está en orden total estrictamente creciente (respeta el incremento mínimo)
+  ✔ Escenario B: precio final ($157) = mayor puja aceptada ($157)
+
+  Resultado B: 6 aceptadas, 14 rechazadas, 66 ms en total.
+
+ASR-2 Concurrencia: APROBADA
+
+ASR-1 · Prueba de latencia (20 clientes, 30 pujas, instancias: http://localhost:3001 | http://localhost:3002)
+
+  Entregas medidas: 600 (esperadas 600)
+  Latencia p50 = 8.8 ms · p95 = 13.7 ms · máx = 20.6 ms
+
+  ✔ Todos los clientes recibieron todas las pujas
+  ✔ p95 <= 1000 ms (obtenido 13.7 ms)
+
+ASR-1 Latencia: APROBADA
+
+ASR-5 · Prueba de cierre y adjudicación
+
+  Subasta 42: vence 2026-12-04T03:06:13.965Z (espere ~30 s)
+  ✔ Escenario 1: estado final ADJUDICADA (obtenido ADJUDICADA)
+  ✔ Escenario 1: cierre notificado 380 ms después del vencimiento (tolerancia ±1 s + red)
+  ✔ Escenario 1: el ganador recibió exactamente una notificación SUBASTA_GANADA
+  ✔ Escenario 1: el postor superado recibió la notificación PUJA_SUPERADA
+  ✔ Escenario 1: una puja posterior al cierre es rechazada
+  ✔ Escenario 2: subasta sin pujas cierra como DESIERTA (obtenido DESIERTA)
+  Escenario 3: deteniendo la aplicación…
+  Escenario 3: la subasta venció con la aplicación detenida; iniciando de nuevo…
+  ✔ Escenario 3: tras el reinicio la subasta quedó ADJUDICADA (obtenido ADJUDICADA)
+  ✔ Escenario 3: adjudicación única (una sola notificación al ganador)
+
+ASR-5 Cierre: APROBADA
+
+ASR-3 · Prueba de reconexión ante caída de una instancia
+
+  Deteniendo la instancia que atiende al cliente…
+  ✔ La instancia sobreviviente siguió aceptando pujas durante la falla
+  ✔ El cliente se reconectó en 275 ms (≤ 5000 ms)
+  ✔ Estado recuperado: precio $120, 2 pujas (ninguna confirmada se perdió)
+  ✔ Tras reconectar, el cliente vuelve a recibir pujas en tiempo real
+
+ASR-3 Reconexión: APROBADA
+
+Pruebas unitarias del dominio (Jest):
+    ✓ sin pujas, la mínima es el precio base (3 ms)
+    ✓ con pujas, la mínima es precio actual + incremento
+    ✓ acepta una puja válida (1 ms)
+    ✓ rechaza la puja del vendedor en su propia subasta
+    ✓ rechaza montos insuficientes
+    ✓ rechaza pujas en subastas no activas o vencidas (1 ms)
+    ✓ rechaza que el mejor postor se supere a sí mismo y que el administrador puje
+    ✓ respeta la máquina de estados (1 ms)
+    ✓ extiende el cierre si la puja llega en la ventana final (1 ms)
+Tests:       9 passed, 9 total

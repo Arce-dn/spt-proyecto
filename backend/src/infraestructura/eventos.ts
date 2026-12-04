@@ -1,36 +1,36 @@
-/**
- * Eventos de dominio publicados dentro de la aplicación (patrón Publicación/Suscripción).
- * El Motor de Pujas y el Planificador solo PUBLICAN; el Gateway WebSocket y
- * Notificaciones se SUSCRIBEN. Así el motor no conoce a los clientes conectados (ASR-6).
- */
-export const EVENTOS = {
-  PUJA_ACEPTADA: 'puja.aceptada',
-  SUBASTA_ACTIVADA: 'subasta.activada',
-  SUBASTA_CERRADA: 'subasta.cerrada',
-  SUBASTA_CANCELADA: 'subasta.cancelada',
-  NOTIFICACION_CREADA: 'notificacion.creada',
-} as const;
+/** Eventos de aplicación publicados tras confirmar cada transacción. */
+export const EVENTO_PUJA_ACEPTADA = 'puja.aceptada';
+export const EVENTO_SUBASTA_ESTADO = 'subasta.estado';
+export const EVENTO_NOTIFICACION = 'notificacion.creada';
 
 export interface PujaAceptadaEvento {
   subastaId: number;
-  titulo: string;
-  vendedorId: number;
-  puja: { id: number; monto: number; fecha: string; postorId: number; postor: string };
+  pujaId: number;
+  monto: number;
+  postorId: number;
+  postorNombre: string;
   precioActual: number;
-  montoMinimo: number;
-  ganadorId: number;
-  ganador: string;
-  anteriorGanadorId: number | null;
+  pujaMinima: number;
+  totalPujas: number;
+  fechaFin: string;
   version: number;
+  creadoEn: string;
 }
 
-export interface SubastaCerradaEvento {
+export interface SubastaEstadoEvento {
   subastaId: number;
-  titulo: string;
-  estado: 'ADJUDICADA' | 'DESIERTA';
-  vendedorId: number;
+  estado: string;
+  precioActual: number;
   ganadorId: number | null;
-  ganador: string | null;
-  precioFinal: number;
-  fechaCierre: string;
+  ganadorNombre: string | null;
+  fechaFin: string;
+}
+
+export interface NotificacionEvento {
+  id: number;
+  usuarioId: number;
+  tipo: string;
+  mensaje: string;
+  subastaId: number | null;
+  creadoEn: string;
 }

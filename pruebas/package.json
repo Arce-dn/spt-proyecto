@@ -1,16 +1,18 @@
 {
   "name": "spt-pruebas",
-  "version": "1.0.0",
-  "description": "Pruebas de verificación de los requisitos arquitectónicamente significativos (ASR)",
+  "version": "2.0.0",
   "private": true,
   "type": "module",
+  "description": "Pruebas de verificación de los requisitos arquitectónicamente significativos (ASR) de SPT",
   "scripts": {
-    "concurrencia": "node concurrencia.mjs",
-    "latencia": "node latencia.mjs",
-    "seguridad": "node seguridad.mjs",
-    "todas": "node seguridad.mjs && node concurrencia.mjs && node latencia.mjs"
+    "seguridad": "node prueba-seguridad.mjs",
+    "concurrencia": "node prueba-concurrencia.mjs",
+    "latencia": "node prueba-latencia.mjs",
+    "cierre": "node prueba-cierre.mjs",
+    "todas": "node prueba-seguridad.mjs && node prueba-concurrencia.mjs && node prueba-latencia.mjs && node prueba-cierre.mjs"
   },
   "dependencies": {
+    "http-proxy": "^1.18.1",
     "socket.io-client": "^4.8.1"
   }
 }

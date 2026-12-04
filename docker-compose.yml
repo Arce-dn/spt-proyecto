@@ -1,63 +1,75 @@
-# SPT - Prototipo arquitectónico (Hito 1 / LCA)
-# Levantar todo:   docker compose up --build
-# Abrir:           http://localhost:8080
+# SPT - Subasta Pública en Tiempo Real
+# Despliegue completo con un solo comando:  docker compose up -d --build
+# Aplicación disponible en http://localhost:8080
 name: spt
 
 services:
   db:
     image: postgres:16-alpine
+    restart: unless-stopped
     environment:
-      POSTGRES_USER: spt
-      POSTGRES_PASSWORD: spt
-      POSTGRES_DB: spt
-      TZ: UTC
+      POSTGRES_DB: ${POSTGRES_DB:-spt}
+      POSTGRES_USER: ${POSTGRES_USER:-spt}
+      POSTGRES_PASSWORD: ${POSTGRES_PASSWORD:-spt}
+      TZ: America/El_Salvador
     volumes:
-      - datos-pg:/var/lib/postgresql/data
-    ports:
-      - "5432:5432"
+      - datos-db:/var/lib/postgresql/data
+      - ./db:/docker-entrypoint-initdb.d:ro
     healthcheck:
-      test: ["CMD-SHELL", "pg_isready -U spt"]
-      interval: 3s
+      test: ["CMD-SHELL", "pg_isready -U ${POSTGRES_USER:-spt} -d ${POSTGRES_DB:-spt}"]
+      interval: 5s
+      timeout: 3s
       retries: 20
 
   redis:
     image: redis:7-alpine
+    restart: unless-stopped
     healthcheck:
       test: ["CMD", "redis-cli", "ping"]
-      interval: 3s
+      interval: 5s
+      timeout: 3s
       retries: 20
 
-  # Dos réplicas sin estado de la aplicación (monolito modular NestJS).
-  app-1:
+  app-1: &app
     build: ./backend
+    image: spt-backend:2.0
+    restart: unless-stopped
     environment:
-      DATABASE_URL: postgres://spt:spt@db:5432/spt
-      REDIS_URL: redis://redis:6379
-      JWT_SECRET: ${JWT_SECRET:-cambie-este-secreto-en-produccion}
       INSTANCIA: app-1
+      PUERTO: 3000
+      DATABASE_URL: postgres://${POSTGRES_USER:-spt}:${POSTGRES_PASSWORD:-spt}@db:5432/${POSTGRES_DB:-spt}
+      REDIS_URL: redis://redis:6379
+      JWT_SECRETO: ${JWT_SECRETO:-cambie-este-secreto-en-produccion}
+      JWT_EXPIRACION: ${JWT_EXPIRACION:-2h}
+      ANTIFRANCOTIRADOR_VENTANA_SEG: ${ANTIFRANCOTIRADOR_VENTANA_SEG:-30}
+      ANTIFRANCOTIRADOR_EXTENSION_SEG: ${ANTIFRANCOTIRADOR_EXTENSION_SEG:-30}
+      NOTIFICAR_CORREO: ${NOTIFICAR_CORREO:-true}
     depends_on:
       db: { condition: service_healthy }
       redis: { condition: service_healthy }
 
   app-2:
-    build: ./backend
+    <<: *app
     environment:
-      DATABASE_URL: postgres://spt:spt@db:5432/spt
-      REDIS_URL: redis://redis:6379
-      JWT_SECRET: ${JWT_SECRET:-cambie-este-secreto-en-produccion}
       INSTANCIA: app-2
-    depends_on:
-      db: { condition: service_healthy }
-      redis: { condition: service_healthy }
+      PUERTO: 3000
+      DATABASE_URL: postgres://${POSTGRES_USER:-spt}:${POSTGRES_PASSWORD:-spt}@db:5432/${POSTGRES_DB:-spt}
+      REDIS_URL: redis://redis:6379
+      JWT_SECRETO: ${JWT_SECRETO:-cambie-este-secreto-en-produccion}
+      JWT_EXPIRACION: ${JWT_EXPIRACION:-2h}
+      ANTIFRANCOTIRADOR_VENTANA_SEG: ${ANTIFRANCOTIRADOR_VENTANA_SEG:-30}
+      ANTIFRANCOTIRADOR_EXTENSION_SEG: ${ANTIFRANCOTIRADOR_EXTENSION_SEG:-30}
+      NOTIFICAR_CORREO: ${NOTIFICAR_CORREO:-true}
 
-  # Nginx: sirve la SPA React y reparte /api y /socket.io entre app-1 y app-2.
   web:
     build: ./frontend
+    image: spt-web:2.0
+    restart: unless-stopped
     ports:
-      - "8080:80"
+      - "${PUERTO_WEB:-8080}:80"
     depends_on:
-      - app-1
-      - app-2
+      app-1: { condition: service_healthy }
+      app-2: { condition: service_healthy }
 
 volumes:
-  datos-pg:
+  datos-db:
